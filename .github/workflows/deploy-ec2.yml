@@ -84,6 +84,16 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
             "sudo docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
 
+      # La contraseña de MySQL viaja por stdin a un archivo solo legible por el usuario
+      - name: Enviar variables de entorno de la app
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          printf 'DB_PASSWORD=%s\n' "$DB_PASSWORD" | ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
+            "umask 077 && cat > ~/ms-saludo.env"
+
       - name: Desplegar contenedor
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
@@ -105,6 +115,7 @@ jobs:
             --restart unless-stopped \
             -p "$HOST_PORT:$APP_PORT" \
             -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 \
+            --env-file "$HOME/ms-saludo.env" \
             "$IMAGE"
 
           # Espera a que la app responda (hasta ~60 s)
