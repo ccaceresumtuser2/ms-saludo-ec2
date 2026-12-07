@@ -116,6 +116,14 @@ jobs:
             docker rm "$NAME"
           fi
 
+          # Red compartida con MySQL: la app lo alcanza por el nombre del contenedor
+          DOCKER_NETWORK=red-saludo
+          MYSQL_CONTAINER=mysql8
+          docker network inspect "$DOCKER_NETWORK" >/dev/null 2>&1 || docker network create "$DOCKER_NETWORK"
+          if ! docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "$DOCKER_NETWORK" | grep -qw "$MYSQL_CONTAINER"; then
+            docker network connect "$DOCKER_NETWORK" "$MYSQL_CONTAINER"
+          fi
+
           echo "Desplegando $IMAGE"
           docker run -d \
             --name "$NAME" \
@@ -123,8 +131,8 @@ jobs:
             -p "$HOST_PORT:$APP_PORT" \
             -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 \
             --env-file "$HOME/ms-saludo.env" \
-            --add-host=host.docker.internal:host-gateway \
-            -e DB_URL=jdbc:mysql://host.docker.internal:3306/datos_prueba \
+            --network "$DOCKER_NETWORK" \
+            -e DB_URL="jdbc:mysql://$MYSQL_CONTAINER:3306/datos_prueba" \
             "$IMAGE"
 
           fallar() {
