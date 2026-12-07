@@ -37,6 +37,7 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -72,7 +73,9 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_key
           chmod 600 ~/.ssh/ec2_key
-          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+          # Si la EC2 no responde, falla en segundos en vez de quedarse colgado
+          printf 'Host *\n  ConnectTimeout 15\n  ServerAliveInterval 15\n  ServerAliveCountMax 4\n' > ~/.ssh/config
+          ssh-keyscan -T 15 -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
       # El token viaja por stdin, no queda en la línea de comandos de la EC2
       - name: Login de la EC2 en GHCR
@@ -128,6 +131,7 @@ jobs:
           docker run -d \
             --name "$NAME" \
             --restart unless-stopped \
+            --memory 400m \
             -p "$HOST_PORT:$APP_PORT" \
             -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 \
             --env-file "$HOME/ms-saludo.env" \
