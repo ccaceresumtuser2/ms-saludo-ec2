@@ -1,0 +1,120 @@
+name: Deploy Docker a EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Evita dos despliegues simultáneos sobre la misma instancia
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  CONTAINER_NAME: ms-saludo
+  APP_PORT: "8081"    # puerto de la app dentro del contenedor (server.port)
+  HOST_PORT: "8081"   # puerto publicado en la EC2 (debe estar abierto en el Security Group)
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Tests
+        run: mvn -B test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # GHCR exige el nombre de la imagen en minúsculas
+      - name: Calcular nombre de imagen
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Login en GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build y push de la imagen
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Configurar SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      # El token viaja por stdin, no queda en la línea de comandos de la EC2
+      - name: Login de la EC2 en GHCR
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
+            "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
+
+      - name: Desplegar contenedor
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
+            "IMAGE='$IMAGE:$GITHUB_SHA' NAME='$CONTAINER_NAME' APP_PORT='$APP_PORT' HOST_PORT='$HOST_PORT' bash -s" <<'EOF'
+          set -euo pipefail
+
+          docker pull "$IMAGE"
+          docker logout ghcr.io
+
+          docker rm -f "$NAME" 2>/dev/null || true
+          docker run -d \
+            --name "$NAME" \
+            --restart unless-stopped \
+            -p "$HOST_PORT:$APP_PORT" \
+            -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 \
+            "$IMAGE"
+
+          # Espera a que la app responda (hasta ~60 s)
+          for i in $(seq 1 30); do
+            if curl -fsS "http://localhost:$HOST_PORT/api/hello" >/dev/null; then
+              echo "App arriba en el puerto $HOST_PORT"
+              docker image prune -af --filter "until=24h" >/dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "La app no respondió; últimos logs:" >&2
+          docker logs --tail 50 "$NAME" >&2
+          exit 1
+          EOF
