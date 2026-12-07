@@ -109,7 +109,14 @@ jobs:
           docker pull "$IMAGE"
           docker logout ghcr.io
 
-          docker rm -f "$NAME" 2>/dev/null || true
+          # Baja el contenedor anterior (si existe) y lo elimina
+          if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
+            echo "Bajando contenedor anterior $NAME"
+            docker stop "$NAME"
+            docker rm "$NAME"
+          fi
+
+          echo "Desplegando $IMAGE"
           docker run -d \
             --name "$NAME" \
             --restart unless-stopped \
@@ -118,17 +125,27 @@ jobs:
             --env-file "$HOME/ms-saludo.env" \
             "$IMAGE"
 
-          # Espera a que la app responda (hasta ~60 s)
-          for i in $(seq 1 30); do
-            if curl -fsS "http://localhost:$HOST_PORT/api/hello" >/dev/null; then
+          fallar() {
+            echo "::error::$1"
+            echo "----- Últimos logs del contenedor -----"
+            docker logs --tail 80 "$NAME" 2>&1
+            exit 1
+          }
+
+          # Espera a que la app responda (hasta ~2 min; una t3.micro arranca lento)
+          for i in $(seq 1 60); do
+            # Si Docker ya tuvo que reiniciarlo, la app se está cayendo al arrancar
+            if [ "$(docker inspect -f '{{.RestartCount}}' "$NAME")" != "0" ]; then
+              fallar "La app se cae al arrancar (el contenedor se reinició)"
+            fi
+            if curl -fsS "http://localhost:$HOST_PORT/api/hello" >/dev/null 2>&1; then
               echo "App arriba en el puerto $HOST_PORT"
+              docker ps --filter "name=$NAME"
               docker image prune -af --filter "until=24h" >/dev/null
               exit 0
             fi
             sleep 2
           done
 
-          echo "La app no respondió; últimos logs:" >&2
-          docker logs --tail 50 "$NAME" >&2
-          exit 1
+          fallar "La app no respondió en 2 minutos"
           EOF
