@@ -123,6 +123,8 @@ jobs:
             -p "$HOST_PORT:$APP_PORT" \
             -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 \
             --env-file "$HOME/ms-saludo.env" \
+            --add-host=host.docker.internal:host-gateway \
+            -e DB_URL=jdbc:mysql://host.docker.internal:3306/datos_prueba \
             "$IMAGE"
 
           fallar() {
