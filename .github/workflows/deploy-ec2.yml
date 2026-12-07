@@ -82,7 +82,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
-            "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
+            "sudo docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
 
       - name: Desplegar contenedor
         env:
@@ -92,6 +92,9 @@ jobs:
           ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
             "IMAGE='$IMAGE:$GITHUB_SHA' NAME='$CONTAINER_NAME' APP_PORT='$APP_PORT' HOST_PORT='$HOST_PORT' bash -s" <<'EOF'
           set -euo pipefail
+
+          # El usuario SSH no está en el grupo docker: todo va con sudo
+          docker() { sudo docker "$@"; }
 
           docker pull "$IMAGE"
           docker logout ghcr.io
