@@ -264,7 +264,7 @@ jobs:
             --name "$NAME" \
             --restart unless-stopped \
             -p "$HOST_PORT:$APP_PORT" \
-            -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 \
+            -e JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -Xss512k" \
             --env-file "$HOME/$NAME.env" \
             ${opts[@]+"${opts[@]}"} \
             "$IMAGE"
