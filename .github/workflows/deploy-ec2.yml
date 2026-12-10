@@ -108,7 +108,7 @@ jobs:
           if [ "$SKIP_TESTS" = "true" ]; then skip=true; else skip=false; fi
           if [ "$TOOL" = maven ]; then
             mvn=mvn; if [ -f mvnw ]; then chmod +x mvnw; mvn=./mvnw; fi
-            if $skip; then $mvn -B package -DskipTests; else $mvn -B verify; fi
+            if $skip; then $mvn -B -ntp package -DskipTests; else $mvn -B -ntp verify; fi
           else
             chmod +x gradlew
             if $skip; then ./gradlew build -x test; else ./gradlew build; fi
@@ -295,11 +295,33 @@ jobs:
           docker pull "$IMAGE"
           docker logout ghcr.io
 
-          existe() { docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
+          existe() { docker container inspect "$1" >/dev/null 2>&1; }
           OLD="$NAME-anterior"
 
-          # Restos de un despliegue interrumpido
-          existe "$OLD" && docker rm -f "$OLD" >/dev/null
+          # Si la nueva versión falla: muestra sus logs, la elimina y restaura la anterior
+          fallar() {
+            echo "::error::$1"
+            echo "----- Últimos logs del contenedor nuevo -----"
+            docker logs --tail 80 "$NAME" 2>&1 || true
+            docker rm -f "$NAME" >/dev/null 2>&1 || true
+            if existe "$OLD"; then
+              docker rename "$OLD" "$NAME"
+              docker start "$NAME" >/dev/null
+              echo "::warning::Se restauró la versión anterior de $NAME"
+            fi
+            exit 1
+          }
+
+          # Restos de un despliegue interrumpido: si solo quedó la copia anterior,
+          # se recupera como contenedor actual; si están las dos, sobra la copia
+          if existe "$OLD"; then
+            if existe "$NAME"; then
+              docker rm -f "$OLD" >/dev/null
+            else
+              echo "Recuperando $OLD de un despliegue interrumpido"
+              docker rename "$OLD" "$NAME"
+            fi
+          fi
 
           # Baja el contenedor actual pero lo conserva para poder volver a él
           if existe "$NAME"; then
@@ -318,28 +340,7 @@ jobs:
           fi
 
           echo "Desplegando $IMAGE como $NAME en el puerto $HOST_PORT"
-          docker run -d \
-            --name "$NAME" \
-            --restart unless-stopped \
-            -p "$HOST_PORT:$APP_PORT" \
-            -e JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -Xss512k" \
-            --env-file "$HOME/$NAME.env" \
-            ${opts[@]+"${opts[@]}"} \
-            "$IMAGE"
-
-          # Si la nueva versión falla: muestra sus logs, la elimina y restaura la anterior
-          fallar() {
-            echo "::error::$1"
-            echo "----- Últimos logs del contenedor nuevo -----"
-            docker logs --tail 80 "$NAME" 2>&1 || true
-            docker rm -f "$NAME" >/dev/null 2>&1 || true
-            if existe "$OLD"; then
-              docker rename "$OLD" "$NAME"
-              docker start "$NAME" >/dev/null
-              echo "::warning::Se restauró la versión anterior de $NAME"
-            fi
-            exit 1
-          }
+          docker run -d             --name "$NAME"             --restart unless-stopped             -p "$HOST_PORT:$APP_PORT"             -e JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -Xss512k"             --env-file "$HOME/$NAME.env"             ${opts[@]+"${opts[@]}"}             "$IMAGE" >/dev/null || fallar "No se pudo arrancar el contenedor nuevo"
 
           # Con HEALTH_PATH se exige respuesta 2xx/3xx; sin él, cualquier respuesta HTTP vale
           url="http://localhost:$HOST_PORT${HEALTH_PATH:-/}"
@@ -354,7 +355,7 @@ jobs:
             if [ "$code" != "000" ] && { [ -z "$HEALTH_PATH" ] || [ "$code" -lt 400 ]; }; then
               echo "App arriba: $url -> HTTP $code"
               docker ps --filter "name=^$NAME\$"
-              existe "$OLD" && docker rm "$OLD" >/dev/null
+              if existe "$OLD"; then docker rm "$OLD" >/dev/null; fi
               # Conserva las imágenes de la última semana para poder volver atrás a mano
               docker image prune -af --filter "until=168h" >/dev/null
               exit 0
