@@ -12,7 +12,8 @@
 #   APP_ENV      (opcional) variables de entorno de la app, una por línea: CLAVE=valor
 #
 # Si el proyecto no tiene Dockerfile, se genera uno estándar durante el build.
-# En los pull request solo se ejecutan los tests; el despliegue ocurre en main.
+# CI (job "ci"): compila, ejecuta las pruebas, mide la cobertura y guarda los reportes.
+# CD (job "deploy"): solo en main; en los pull request únicamente corre el CI.
 # Si la nueva versión no arranca, se restaura automáticamente la anterior.
 
 name: Deploy Docker a EC2
@@ -40,8 +41,14 @@ env:
   # =========================================================
 
 jobs:
-  build:
+  ci:
+    name: CI (compilar y probar)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # En un PR, un push nuevo cancela la ejecución anterior del mismo PR
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     outputs:
       tool: ${{ steps.cfg.outputs.tool }}
       java: ${{ steps.cfg.outputs.java }}
@@ -93,19 +100,69 @@ jobs:
           java-version: ${{ steps.cfg.outputs.java }}
           cache: ${{ steps.cfg.outputs.tool }}
 
-      - name: Tests
-        if: env.SKIP_TESTS != 'true'
+      # CI: compila, ejecuta las pruebas, mide la cobertura y empaqueta
+      - name: Compilar, probar y empaquetar
         env:
           TOOL: ${{ steps.cfg.outputs.tool }}
         run: |
+          if [ "$SKIP_TESTS" = "true" ]; then skip=true; else skip=false; fi
           if [ "$TOOL" = maven ]; then
-            if [ -f mvnw ]; then chmod +x mvnw && ./mvnw -B test; else mvn -B test; fi
+            mvn=mvn; if [ -f mvnw ]; then chmod +x mvnw; mvn=./mvnw; fi
+            if $skip; then $mvn -B package -DskipTests; else $mvn -B verify; fi
           else
-            chmod +x gradlew && ./gradlew test
+            chmod +x gradlew
+            if $skip; then ./gradlew build -x test; else ./gradlew build; fi
           fi
 
+      - name: Resumen de pruebas y cobertura
+        if: always()
+        run: |
+          shopt -s nullglob
+          reportes=(target/surefire-reports/TEST-*.xml build/test-results/test/TEST-*.xml)
+          total=0; fallos=0; errores=0; omitidas=0
+          for f in "${reportes[@]}"; do
+            linea=$(grep -m1 -o '<testsuite [^>]*>' "$f")
+            attr() { echo "$linea" | grep -oP " $1=\"\K[0-9]+" || echo 0; }
+            total=$((total + $(attr tests)))
+            fallos=$((fallos + $(attr failures)))
+            errores=$((errores + $(attr errors)))
+            omitidas=$((omitidas + $(attr skipped)))
+          done
+          {
+            echo "## Resultado de CI"
+            echo
+            if [ ${#reportes[@]} -eq 0 ]; then
+              echo "No se ejecutaron pruebas."
+            else
+              estado="✅"; [ $((fallos + errores)) -gt 0 ] && estado="❌"
+              echo "| Pruebas | Correctas | Fallidas | Con error | Omitidas |"
+              echo "|---|---|---|---|---|"
+              echo "| $estado $total | $((total - fallos - errores - omitidas)) | $fallos | $errores | $omitidas |"
+            fi
+            # Cobertura de líneas (JaCoCo), si el proyecto la genera
+            for csv in target/site/jacoco/jacoco.csv build/reports/jacoco/test/jacocoTestReport.csv; do
+              if [ -f "$csv" ]; then
+                awk -F, 'NR>1 {m+=$8; c+=$9} END {if (m+c>0) printf "\n**Cobertura de líneas:** %.1f%% (%d de %d)\n", 100*c/(m+c), c, m+c}' "$csv"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar reportes de pruebas y cobertura
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: reportes-ci
+          path: |
+            target/surefire-reports/
+            target/site/jacoco/
+            build/reports/
+            build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
   deploy:
-    needs: build
+    name: CD (desplegar en EC2)
+    needs: ci
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -117,9 +174,9 @@ jobs:
       group: deploy-ec2
       cancel-in-progress: false
     env:
-      NAME: ${{ needs.build.outputs.container }}
-      APP_PORT_REAL: ${{ needs.build.outputs.app_port }}
-      HOST_PORT_REAL: ${{ needs.build.outputs.host_port }}
+      NAME: ${{ needs.ci.outputs.container }}
+      APP_PORT_REAL: ${{ needs.ci.outputs.app_port }}
+      HOST_PORT_REAL: ${{ needs.ci.outputs.host_port }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -130,8 +187,8 @@ jobs:
       - name: Generar Dockerfile si el proyecto no tiene
         if: hashFiles('Dockerfile') == ''
         env:
-          TOOL: ${{ needs.build.outputs.tool }}
-          JAVA: ${{ needs.build.outputs.java }}
+          TOOL: ${{ needs.ci.outputs.tool }}
+          JAVA: ${{ needs.ci.outputs.java }}
         run: |
           if [ "$TOOL" = maven ]; then
             build_stage="FROM maven:3.9-eclipse-temurin-$JAVA AS build
