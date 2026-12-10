@@ -34,7 +34,7 @@ env:
   HOST_PORT: "8081"           # vacío = igual que APP_PORT (debe estar abierto en el Security Group)
   HEALTH_PATH: /api/hello     # vacío = basta con que la app responda HTTP en "/"
   DOCKER_NETWORK: red-saludo  # vacío = red por defecto de Docker; si no existe, se crea
-  MEMORY_LIMIT: 400m          # vacío = sin límite de memoria
+  MEMORY_LIMIT: 768m         # vacío = sin límite de memoria
   JAVA_VERSION: "21"          # vacío = la del pom.xml/build.gradle, o 21
   SKIP_TESTS: "false"         # "true" si los tests necesitan servicios que no hay en GitHub
   # =========================================================
@@ -209,7 +209,8 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/ec2_key "$EC2_USER@$EC2_HOST" \
-            "sudo docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
+            "free -h; timeout 60 sudo docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin" \
+            || { echo "::error::La EC2 no completó el login en 60 s: revisa si está sin memoria (free -h) o si Docker está activo"; exit 1; }
 
       # Las variables de la app viajan por stdin a un archivo solo legible por el usuario
       - name: Enviar variables de entorno de la app
