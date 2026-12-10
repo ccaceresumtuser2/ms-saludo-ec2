@@ -132,14 +132,17 @@ docker run -d --name ms-saludo -p 8081:8081 -e DB_PASSWORD=<contraseña> ms-salu
 
 ## Despliegue en EC2 con GitHub Actions
 
-El workflow `.github/workflows/deploy-ec2.yml` se ejecuta en cada push a `main` y también a mano desde la pestaña Actions (**Run workflow**). Hace lo siguiente:
+El workflow `.github/workflows/deploy-ec2.yml` se ejecuta en cada push a `main` y también a mano desde la pestaña Actions (**Run workflow**). En los pull request hacia `main` solo corre los tests, sin desplegar. Hace lo siguiente:
 
 1. Corre los tests.
 2. Construye la imagen y la sube a GitHub Container Registry (`ghcr.io/<usuario>/<repo>`).
-3. Entra por SSH a la EC2, baja el contenedor anterior y arranca el nuevo en la red Docker `red-saludo`.
-4. Espera a que `/api/hello` responda; si no lo hace, falla y muestra los logs del contenedor.
+3. Entra por SSH a la EC2, verificando la identidad del servidor con `EC2_HOST_KEY`.
+4. Detiene el contenedor actual sin borrarlo y arranca el nuevo en la red Docker `red-saludo`.
+5. Espera a que `/api/hello` responda. Si responde, elimina el contenedor anterior; si no, muestra los logs del nuevo, lo elimina y vuelve a arrancar el anterior.
 
 En la EC2 la app se conecta a MySQL por el nombre del contenedor (`jdbc:mysql://mysql8:3306/datos_prueba`), sin depender de la IP pública.
+
+Las actions de terceros están fijadas por el hash de su commit, con la versión en un comentario, para que un cambio en ellas no afecte al pipeline sin revisarlo.
 
 ### Secrets del repositorio
 
@@ -150,9 +153,17 @@ En Settings → Secrets and variables → Actions:
 | `EC2_HOST` | IP pública o DNS de la instancia |
 | `EC2_USER` | Usuario SSH (`ec2-user` en Amazon Linux, `ubuntu` en Ubuntu) |
 | `EC2_SSH_KEY` | Contenido completo de la clave privada `.pem` |
-| `DB_PASSWORD` | Contraseña de MySQL |
+| `EC2_HOST_KEY` | Clave pública SSH del servidor: la salida de `cat /etc/ssh/ssh_host_ed25519_key.pub` en la EC2 |
+| `APP_ENV` | Variables de entorno de la app, una por línea (ver abajo) |
 
-Si la instancia no tiene IP elástica, su IP pública cambia al detenerla e iniciarla, y hay que actualizar `EC2_HOST`.
+Valor de `APP_ENV` para este proyecto:
+
+```
+DB_PASSWORD=<contraseña>
+DB_URL=jdbc:mysql://mysql8:3306/datos_prueba
+```
+
+Si la instancia no tiene IP elástica, su IP pública cambia al detenerla e iniciarla, y hay que actualizar `EC2_HOST`. Si se crea una instancia nueva, también cambia su clave de servidor y hay que actualizar `EC2_HOST_KEY`.
 
 ### Preparar la instancia (una sola vez)
 
