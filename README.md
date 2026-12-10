@@ -1,6 +1,6 @@
 # ms-saludo
 
-API REST con Spring Boot 4 y Java 21 que expone un saludo y el CRUD de empleados y productos sobre MySQL 8. Se empaqueta en Docker y se despliega en una instancia EC2 con GitHub Actions.
+API REST con Spring Boot 4 y Java 21 que expone un saludo y el CRUD de empleados, productos y carros sobre MySQL 8. Se empaqueta en Docker y se despliega en una instancia EC2 con GitHub Actions.
 
 ## Endpoints
 
@@ -17,6 +17,11 @@ API REST con Spring Boot 4 y Java 21 que expone un saludo y el CRUD de empleados
 | POST | `/api/productos` | Crea un producto |
 | PUT | `/api/productos/{id}` | Actualiza un producto |
 | DELETE | `/api/productos/{id}` | Elimina un producto |
+| GET | `/api/carros` | Lista los carros |
+| GET | `/api/carros/{id}` | Busca un carro |
+| POST | `/api/carros` | Crea un carro |
+| PUT | `/api/carros/{id}` | Actualiza un carro |
+| DELETE | `/api/carros/{id}` | Elimina un carro |
 
 Respuestas de error: `400` si los datos no pasan la validación, `404` si el id no existe y `409` si se viola una restricción de la base (por ejemplo, un email de empleado repetido).
 
@@ -63,7 +68,7 @@ src/main/java/com/saludo/mssaludo
 
 ## Base de datos
 
-La app usa la base `datos_prueba` de MySQL 8 con las tablas `empleado` y `producto`. Las tablas deben existir: Hibernate está en `ddl-auto=none` y no crea ni modifica el esquema.
+La app usa la base `datos_prueba` de MySQL 8 con las tablas `empleado`, `producto` y `carro`. El script de `carro` con datos de prueba está en `db/carro.sql`. Las tablas deben existir: Hibernate está en `ddl-auto=none` y no crea ni modifica el esquema.
 
 ```sql
 CREATE TABLE empleado (

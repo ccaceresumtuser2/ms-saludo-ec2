@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @ExceptionHandler({EmpleadoNotFoundException.class, ProductoNotFoundException.class})
+    @ExceptionHandler({EmpleadoNotFoundException.class, ProductoNotFoundException.class, CarroNotFoundException.class})
     public ProblemDetail notFound(RuntimeException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
     }
